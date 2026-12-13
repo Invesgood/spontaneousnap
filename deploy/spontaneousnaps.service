@@ -1,0 +1,19 @@
+[Unit]
+Description=spontaneous snaps (Astro)
+After=network.target
+
+[Service]
+Type=simple
+User=snaps
+WorkingDirectory=/var/www/spontaneousnaps
+ExecStart=/usr/bin/node --env-file=.env dist/server/entry.mjs
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4321
+Restart=always
+RestartSec=3
+# Batas RAM supaya VPS 1 GB tetap aman
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target

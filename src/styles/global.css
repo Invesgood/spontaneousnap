@@ -1,0 +1,480 @@
+@import "tailwindcss";
+
+/* Palet: 01161E · 124559 · 598392 · AEC3B0 · EFF6E0 — dominan gelap */
+@theme {
+  --color-ink: #01161e;
+  --color-ink-2: #062129;
+  --color-deep: #124559;
+  --color-slate: #598392;
+  --color-sage: #aec3b0;
+  --color-cream: #eff6e0;
+
+  /* Font: Cormorant Garamond (judul & caption) + Jost (semua teks lain) */
+  --font-display: "Cormorant Garamond Variable", ui-serif, Georgia, serif;
+  --font-sans: "Jost Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    background: var(--color-ink);
+    /* Halaman tidak bergeser saat scroll dikunci (lightbox terbuka) */
+    scrollbar-gutter: stable;
+    color: var(--color-cream);
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+  }
+
+  /* Cormorant tipis di berat 400, jadi judul dan caption pakai 500 */
+  .font-display {
+    font-weight: 500;
+  }
+
+  ::selection {
+    background: var(--color-deep);
+    color: var(--color-cream);
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--color-sage);
+    outline-offset: 3px;
+  }
+
+  /* Butiran film halus di atas seluruh halaman */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    pointer-events: none;
+    opacity: 0.06;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}
+
+@layer components {
+  .eyebrow {
+    font-family: var(--font-sans);
+    font-size: 0.6875rem;
+    font-weight: 450;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: color-mix(in oklab, var(--color-sage) 75%, transparent);
+  }
+
+  .photo-img {
+    opacity: 0;
+    transition:
+      opacity 700ms ease,
+      transform 1100ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .photo-img.is-loaded {
+    opacity: 1;
+  }
+}
+
+/*
+ * Galeri: baris-baris foto dengan rasio asli (tidak di-crop).
+ * CSS di bawah sudah membuat baris rata; JavaScript (layoutGallery) lalu membagi foto
+ * ke baris secara seimbang supaya baris terakhir juga penuh sampai kanan.
+ */
+.justified {
+  --row-h: 190px;
+  --gap: 0.75rem;
+  --rg: 3rem;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--gap);
+  row-gap: var(--rg);
+}
+.justified > li {
+  flex-grow: var(--ar);
+  flex-basis: calc(var(--ar) * var(--row-h));
+  min-width: 0;
+}
+/* Tanpa JavaScript: baris terakhir tidak ikut melar */
+.justified::after {
+  content: "";
+  flex-grow: 999999;
+}
+/* Dengan JavaScript: semua baris penuh. Pemisah baris = 2 jarak, jadi jaraknya dibagi dua */
+.justified.is-balanced {
+  row-gap: calc(var(--rg) / 2);
+}
+.justified.is-balanced::after {
+  display: none;
+}
+.justified > .row-break {
+  flex: 0 0 100%;
+  height: 0;
+}
+/* HP: satu foto per baris, selebar layar */
+@media (max-width: 639px) {
+  .justified > li {
+    flex-basis: 100%;
+  }
+}
+@media (min-width: 640px) {
+  .justified { --row-h: 260px; --gap: 1.25rem; --rg: 3rem; }
+}
+@media (min-width: 1024px) {
+  .justified { --row-h: 340px; --gap: 1.5rem; }
+}
+
+/* ── Hover galeri ─────────────────────────────────────────────
+ * Hanya di perangkat dengan mouse. Foto yang disorot membesar pelan,
+ * foto lain meredup. Semua animasi pakai opacity/transform (ringan, GPU). */
+.photo-frame,
+.photo-text {
+  transition: opacity 500ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .photo-card {
+    cursor: none;
+  }
+  .photo-card:hover .photo-img.is-loaded {
+    transform: scale(1.04);
+  }
+  .justified:has(.photo-card:hover) .photo-card:not(:hover) .photo-frame {
+    opacity: 0.4;
+  }
+  .justified:has(.photo-card:hover) .photo-card:not(:hover) .photo-text {
+    opacity: 0.45;
+  }
+}
+
+/* Kursor "View" yang mengikuti mouse */
+.view-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  pointer-events: none;
+  will-change: transform;
+}
+.view-cursor > span {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin: -21px 0 0 -21px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--color-cream) 94%, transparent);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  text-transform: uppercase;
+  opacity: 0;
+  transform: scale(0.2);
+  transition:
+    transform 450ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 250ms ease;
+}
+.view-cursor.is-active > span {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Isian tanggal di admin: ikon kalender bawaan browser dibuat senada, kosong = redup */
+.date-input::-webkit-calendar-picker-indicator {
+  filter: invert(0.6) sepia(0.3) hue-rotate(140deg);
+  opacity: 0.7;
+  cursor: pointer;
+}
+.date-input.is-empty {
+  color: color-mix(in oklab, var(--color-slate) 80%, transparent);
+}
+
+/* ── Film strip di hero ───────────────────────────────────────
+ * Desktop: dua kolom di kanan, satu bergerak naik dan satu turun.
+ * HP/tablet: satu baris horizontal di bawah judul.
+ * Berhenti saat kursor di atasnya; mati kalau pengguna memilih "kurangi gerakan". */
+.vstrip {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .vstrip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    height: min(86vh, 820px);
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, transparent, black 14%, black 86%, transparent);
+  }
+  .hstrip {
+    display: none;
+  }
+}
+.vstrip-col {
+  overflow: hidden;
+}
+.vstrip-track {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  will-change: transform;
+}
+.vstrip-item,
+.hstrip-item {
+  display: block;
+  overflow: hidden;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.vstrip-item img,
+.hstrip-item img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 900ms cubic-bezier(0.16, 1, 0.3, 1), opacity 500ms ease;
+}
+.vstrip-item:hover img,
+.hstrip-item:hover img {
+  transform: scale(1.04);
+}
+
+.hstrip {
+  /* Bisa digeser jari; gerak otomatis diatur lewat JavaScript */
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin: 0 -1.25rem 3rem;
+  mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+}
+@media (min-width: 640px) {
+  .hstrip { margin: 0 -2.5rem 4rem; }
+}
+.hstrip::-webkit-scrollbar {
+  display: none;
+}
+.hstrip-track {
+  display: flex;
+  gap: 12px;
+  width: max-content;
+}
+.hstrip-item {
+  height: clamp(132px, 34vw, 220px);
+  flex: none;
+}
+.hstrip-item img {
+  width: auto;
+}
+
+
+/* Sorotan foto di galeri setelah diklik dari film strip */
+.photo-frame.is-highlight {
+  animation: frame-highlight 2.2s cubic-bezier(0.16, 1, 0.3, 1) 0.45s both;
+}
+@keyframes frame-highlight {
+  0% { box-shadow: 0 0 0 0 transparent; }
+  18% { box-shadow: 0 0 0 3px var(--color-cream), 0 0 40px 6px color-mix(in oklab, var(--color-sage) 45%, transparent); }
+  60% { box-shadow: 0 0 0 3px var(--color-cream), 0 0 40px 6px color-mix(in oklab, var(--color-sage) 35%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* Peta dunia bertitik di hero, dengan foto kecil di lokasi pemotretannya */
+.hero-map {
+  position: relative;
+  aspect-ratio: var(--ar-m);
+  /* Peta sengaja dilebarkan melewati padding halaman supaya benuanya terlihat besar */
+  width: calc(100% + 2.5rem);
+  margin: 1.5rem 0 0 -1.25rem;
+}
+@media (min-width: 640px) { .hero-map { width: calc(100% + 5rem); margin-left: -2.5rem; aspect-ratio: var(--ar-d); } }
+/* Desktop: ikut memakan sebagian jarak ke film strip */
+@media (min-width: 1024px) { .hero-map { width: calc(100% + 2.5rem + 2.25rem); margin-top: 1.25rem; } }
+.hero-map-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--map-m) center / 100% 100% no-repeat;
+  opacity: 0.5;
+  -webkit-mask-image: radial-gradient(ellipse 78% 76% at 50% 50%, #000 68%, transparent 100%);
+  mask-image: radial-gradient(ellipse 78% 76% at 50% 50%, #000 68%, transparent 100%);
+}
+.map-pin {
+  --s: 22px;
+  position: absolute;
+  left: var(--mx);
+  top: var(--my);
+  width: var(--s);
+  height: var(--s);
+  margin: calc(var(--s) / -2);
+  padding: 0;
+  border-radius: 3px;
+  background: var(--c, var(--color-deep));
+  box-shadow: 0 0 0 1px rgb(239 246 224 / 0.55), 0 4px 14px -4px rgb(0 0 0 / 0.7);
+  cursor: pointer;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.35s;
+  z-index: 1;
+}
+.map-pin > img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+/* Denyut halus supaya titiknya terasa hidup */
+.map-pin::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1px solid rgb(239 246 224 / 0.6);
+  animation: pin-pulse 3.2s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes pin-pulse {
+  0% { transform: scale(1); opacity: 0.7; }
+  70%, 100% { transform: scale(1.9); opacity: 0; }
+}
+.map-pin-count {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font: 600 9px/15px var(--font-sans);
+  text-align: center;
+}
+.map-pin-label {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 6px);
+  translate: -50% 0;
+  white-space: nowrap;
+  font: 400 9px/1 var(--font-sans);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-cream);
+  opacity: 0;
+  transition: opacity 0.25s;
+  pointer-events: none;
+}
+.map-pin:hover, .map-pin:focus-visible {
+  transform: scale(2.4);
+  z-index: 3;
+  box-shadow: 0 0 0 0.5px rgb(239 246 224 / 0.9), 0 6px 18px -6px rgb(0 0 0 / 0.8);
+  outline: none;
+}
+.map-pin:hover::before, .map-pin:focus-visible::before { animation: none; opacity: 0; }
+.map-pin:hover .map-pin-label, .map-pin:focus-visible .map-pin-label { opacity: 1; }
+/* Label ikut membesar bersama pin, jadi diperkecil balik supaya tetap terbaca rapi */
+.map-pin-label { scale: calc(1 / 2.4); transform-origin: top center; top: calc(100% + 2px); }
+.map-pin-count { transition: opacity 0.2s; }
+.map-pin:hover .map-pin-count { opacity: 0; }
+/* Titik gabungan: foto bertumpuk, disebar seperti kipas saat hover / tap */
+.map-pin.is-cluster {
+  --fs: calc(var(--s) * 2.4);
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+.map-pin.is-cluster:hover,
+.map-pin.is-cluster:focus-visible { transform: none; box-shadow: none; }
+.map-fan-item {
+  --off: calc(var(--k) - (var(--n) - 1) / 2);
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border-radius: 3px;
+  background: var(--c, var(--color-deep));
+  box-shadow: 0 0 0 1px rgb(239 246 224 / 0.55), 0 4px 14px -4px rgb(0 0 0 / 0.7);
+  cursor: pointer;
+  z-index: calc(10 - var(--k));
+  /* Tumpukan: sedikit bergeser & miring supaya terlihat ada beberapa foto */
+  transform: translate(calc(min(var(--k), 2) * 2px), calc(min(var(--k), 2) * -2px)) rotate(calc(var(--off) * 7deg));
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s;
+  transition-delay: calc(var(--k) * 18ms);
+}
+.map-fan-item > img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.map-pin.is-cluster:hover .map-fan-item,
+.map-pin.is-cluster:focus-within .map-fan-item,
+.map-pin.is-cluster.is-open .map-fan-item {
+  transform:
+    translate(calc(var(--off) * (var(--fs) + 8px)), calc((var(--fs) + var(--s)) / -2 - 10px))
+    rotate(calc(var(--off) * 3deg))
+    scale(2.4);
+  box-shadow: 0 0 0 0.5px rgb(239 246 224 / 0.8), 0 6px 18px -6px rgb(0 0 0 / 0.8);
+}
+.map-fan-item:hover,
+.map-fan-item:focus-visible { outline: none; }
+.map-pin.is-cluster .map-fan-item:hover,
+.map-pin.is-cluster .map-fan-item:focus-visible {
+  transform:
+    translate(calc(var(--off) * (var(--fs) + 8px)), calc((var(--fs) + var(--s)) / -2 - 16px))
+    rotate(0deg)
+    scale(2.6);
+  z-index: 20;
+  box-shadow: 0 0 0 0.5px var(--color-cream), 0 10px 24px -8px rgb(0 0 0 / 0.9);
+}
+/* Jembatan tak terlihat supaya kursor tidak "jatuh" saat pindah dari titik ke kipas */
+.map-pin.is-cluster::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: calc(var(--n) * (var(--fs) + 8px) + 12px);
+  height: calc(var(--fs) + var(--s) + 22px);
+  translate: -50% 0;
+  display: none;
+}
+.map-pin.is-cluster:hover::after,
+.map-pin.is-cluster.is-open::after { display: block; }
+.map-pin.is-cluster:hover,
+.map-pin.is-cluster:focus-within,
+.map-pin.is-cluster.is-open { z-index: 4; }
+.map-pin.is-cluster:hover::before,
+.map-pin.is-cluster:focus-within::before,
+.map-pin.is-cluster.is-open::before { animation: none; opacity: 0; }
+.map-pin.is-cluster .map-pin-label { scale: 1; top: calc(100% + 8px); }
+.map-pin.is-cluster:hover .map-pin-label,
+.map-pin.is-cluster:focus-within .map-pin-label,
+.map-pin.is-cluster.is-open .map-pin-label { opacity: 1; }
+.map-pin.is-cluster:hover .map-pin-count,
+.map-pin.is-cluster:focus-within .map-pin-count,
+.map-pin.is-cluster.is-open .map-pin-count { opacity: 0; }
+.map-pin-count { z-index: 11; }
+
+@media (min-width: 640px) {
+  .hero-map-dots { background-image: var(--map-d); opacity: 0.34; }
+  .map-pin { left: var(--x); top: var(--y); }
+}
+@media (max-width: 639px) {
+  .map-pin { --s: 19px; }
+  .map-pin-count { top: -6px; right: -6px; min-width: 13px; height: 13px; font-size: 8px; line-height: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-pin::before { animation: none; opacity: 0; }
+  .map-pin, .map-fan-item { transition: none; }
+}
+
+/* Peta pemilih titik di admin */
+.admin-map {
+  position: relative;
+  width: 100%;
+  cursor: crosshair;
+  background: url('/world-dots.svg') center / 100% 100% no-repeat;
+  border-radius: 3px;
+}
+.admin-map::before { content: ''; position: absolute; inset: 0; background: rgb(1 22 30 / 0.35); pointer-events: none; }
+.admin-map-marker {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px;
+  border-radius: 50%;
+  background: var(--color-cream);
+  box-shadow: 0 0 0 4px rgb(239 246 224 / 0.25), 0 0 16px 2px rgb(239 246 224 / 0.6);
+  pointer-events: none;
+}

@@ -1,0 +1,542 @@
+---
+import Base from '../../layouts/Base.astro';
+import { distinctValues, listDevices, listPhotos, photoDate } from '../../lib/db';
+import { storage } from '../../lib/storage';
+import { MAX_UPLOAD_MB } from 'astro:env/server';
+import { MAP_ASPECT } from '../../lib/map';
+
+const photos = listPhotos();
+const devices = listDevices();
+const inList = (name: string | null) => !!name && devices.some((d) => d.toLowerCase() === name.toLowerCase());
+// Device yang terbaca dari EXIF tapi belum ada di daftar: ditawarkan sebagai tambahan cepat
+const deviceSuggestions = distinctValues('camera').filter((c) => !inList(c));
+const locations = distinctValues('location');
+const totalBytes = photos.reduce((sum, p) => sum + p.size_bytes, 0);
+const fmtSize = (b: number) =>
+  b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `${(b / 1024 ** 2).toFixed(1)} MB`;
+const today = new Date().toISOString().slice(0, 10);
+const fmtDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+---
+
+<Base title="Admin · spontaneous snaps" noindex>
+  <header class="sticky top-0 z-40 border-b border-deep/60 bg-ink/80 backdrop-blur-md">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
+      <div class="flex items-baseline gap-3">
+        <a href="/" class="font-display text-2xl italic">spontaneous snaps</a>
+        <span class="eyebrow">admin</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/" target="_blank" class="eyebrow rounded-full px-3 py-2 transition-colors hover:text-cream">Lihat situs ↗</a>
+        <form method="post" action="/api/admin/logout">
+          <button class="eyebrow rounded-full border border-deep px-4 py-2 transition-colors hover:border-slate hover:text-cream">Keluar</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl px-5 py-12 sm:px-8">
+    <dl class="grid grid-cols-3 gap-px overflow-hidden rounded-[3px] border border-deep bg-deep/60">
+      <div class="bg-ink px-5 py-4">
+        <dt class="eyebrow">Foto</dt>
+        <dd class="mt-1 font-display text-3xl [font-variant-numeric:lining-nums]">{photos.length}</dd>
+      </div>
+      <div class="bg-ink px-5 py-4">
+        <dt class="eyebrow">Ukuran asli</dt>
+        <dd class="mt-1 font-display text-3xl [font-variant-numeric:lining-nums]">{fmtSize(totalBytes)}</dd>
+      </div>
+      <div class="bg-ink px-5 py-4">
+        <dt class="eyebrow">Penyimpanan</dt>
+        <dd class="mt-1 font-display text-3xl [font-variant-numeric:lining-nums]">{storage.kind === 'r2' ? 'Cloudflare R2' : 'Disk server'}</dd>
+      </div>
+    </dl>
+
+    <section class="mt-10">
+      <label
+        id="dropzone"
+        class="group flex cursor-pointer flex-col items-center justify-center rounded-[3px] border border-dashed border-slate/50 bg-ink-2 px-6 py-16 text-center transition-colors hover:border-sage data-[drag]:border-cream data-[drag]:bg-deep/40"
+      >
+        <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/tiff" multiple class="sr-only" />
+        <svg class="text-slate transition-colors group-hover:text-sage" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3" /></svg>
+        <p class="mt-4 font-display text-3xl italic">Tarik foto ke sini</p>
+        <p class="mt-1 text-sm text-sage/80">atau klik untuk memilih. Bisa banyak sekaligus.</p>
+        <p class="eyebrow mt-5">JPEG · PNG · WebP · AVIF · TIFF · maks {MAX_UPLOAD_MB} MB per foto</p>
+        <p class="eyebrow mt-1 text-slate">File asli disimpan tanpa kompresi</p>
+      </label>
+
+      <ul id="queue" class="mt-4 space-y-2"></ul>
+    </section>
+
+    <section class="mt-16">
+      <div class="flex items-baseline justify-between border-b border-deep pb-3">
+        <h2 class="font-display text-4xl">Device</h2>
+        <span class="eyebrow">Pilihan di dropdown tiap foto</span>
+      </div>
+
+      <form id="device-form" class="mt-5 flex max-w-md gap-2">
+        <input
+          id="device-name"
+          type="text"
+          maxlength="80"
+          required
+          placeholder="Nama device, mis. iPhone 15 Pro"
+          class="min-w-0 flex-1 rounded-[3px] border border-deep bg-ink-2 px-3 py-2 font-sans text-sm text-cream outline-none transition-colors placeholder:text-slate focus:border-slate"
+        />
+        <button class="rounded-[3px] bg-cream px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-sage">Tambah</button>
+      </form>
+      <p id="device-msg" class="mt-2 hidden text-xs text-[#e9a99b]"></p>
+
+      <ul id="device-chips" class="mt-4 flex flex-wrap gap-2">
+        {devices.map((d) => (
+          <li data-device={d} class="inline-flex items-center gap-1 rounded-full border border-deep bg-ink-2 py-1 pr-1 pl-3 font-sans text-[13px] text-sage">
+            <span>{d}</span>
+            <button type="button" data-remove-device={d} aria-label={`Hapus ${d}`} class="grid size-6 place-items-center rounded-full text-slate transition-colors hover:bg-deep hover:text-[#e9a99b]">×</button>
+          </li>
+        ))}
+      </ul>
+      <p id="device-empty" class:list={['mt-4 text-sm text-sage/70', devices.length && 'hidden']}>
+        Belum ada device. Tambahkan device yang kamu pakai, nanti muncul sebagai pilihan di setiap foto.
+      </p>
+
+      {deviceSuggestions.length > 0 && (
+        <div id="device-suggest" class="mt-4 flex flex-wrap items-center gap-2">
+          <span class="eyebrow mr-1">Terbaca dari foto:</span>
+          {deviceSuggestions.map((d) => (
+            <button
+              type="button"
+              data-suggest-device={d}
+              class="rounded-full border border-dashed border-slate/60 px-3 py-1 font-sans text-[13px] text-sage/80 transition-colors hover:border-sage hover:text-cream"
+            >+ {d}</button>
+          ))}
+        </div>
+      )}
+    </section>
+
+    <section class="mt-16">
+      <div class="flex items-baseline justify-between border-b border-deep pb-3">
+        <h2 class="font-display text-4xl">Semua foto</h2>
+        <span class="eyebrow">Terbaru di atas</span>
+      </div>
+
+      {
+        photos.length === 0 ? (
+          <p class="py-16 text-center text-sm text-sage/70">Belum ada foto. Upload yang pertama di atas.</p>
+        ) : (
+          <ul class="mt-6 grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-4">
+            {photos.map((p) => (
+              <li class="group" data-photo={p.id}>
+                <a
+                  href={`/#${p.id}`}
+                  target="_blank"
+                  class="block overflow-hidden rounded-[3px]"
+                  style={`background:${p.color};aspect-ratio:4/5`}
+                >
+                  <img src={storage.url(p.grid_key)} alt="" loading="lazy" class="h-full w-full object-cover" />
+                </a>
+                <input
+                  type="text"
+                  value={p.caption}
+                  placeholder="Tulis caption…"
+                  maxlength="280"
+                  data-field="caption"
+                  data-id={p.id}
+                  class="mt-2 block w-full rounded-[3px] border border-transparent bg-transparent px-2 py-1.5 font-display text-xl italic text-cream outline-none transition-colors placeholder:text-slate hover:border-deep focus:border-slate focus:bg-ink-2"
+                />
+                <label class="flex items-center gap-2 px-2" title="Device">
+                  <svg class="shrink-0 text-slate" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" /><circle cx="12" cy="13.5" r="3.5" /></svg>
+                  <select
+                    data-field="camera"
+                    data-id={p.id}
+                    class="device-select block w-full cursor-pointer appearance-none rounded-[3px] border border-transparent bg-transparent py-1 pr-6 pl-1.5 font-sans text-[12.5px] text-sage outline-none transition-colors hover:border-deep focus:border-slate focus:bg-ink-2"
+                  >
+                    <option value="">Pilih device…</option>
+                    {devices.map((d) => (
+                      <option value={d} selected={d.toLowerCase() === p.camera?.toLowerCase()}>{d}</option>
+                    ))}
+                    {p.camera && !inList(p.camera) && <option value={p.camera} selected>{p.camera} (belum di daftar)</option>}
+                  </select>
+                </label>
+                <label class="flex items-center gap-2 px-2" title="Lokasi">
+                  <svg class="shrink-0 text-slate" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z" /><circle cx="12" cy="10" r="2.3" /></svg>
+                  <input
+                    type="text"
+                    value={p.location ?? ''}
+                    placeholder="Lokasi, mis. Sapporo, Hokkaido"
+                    maxlength="120"
+                    list="location-list"
+                    data-field="location"
+                    data-id={p.id}
+                    class="block w-full rounded-[3px] border border-transparent bg-transparent px-1.5 py-1 font-sans text-[12.5px] text-sage outline-none transition-colors placeholder:text-slate/80 hover:border-deep focus:border-slate focus:bg-ink-2"
+                  />
+                </label>
+                {p.taken_at ? (
+                  <div class="flex items-center gap-2 px-2 py-1" title="Tanggal dari EXIF kamera, tidak bisa diubah">
+                    <svg class="shrink-0 text-slate" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="5.5" width="16" height="14" rx="1.5" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></svg>
+                    <span class="px-1.5 font-sans text-[12px] text-sage">{photoDate(p, 'id-ID')}</span>
+                    <span class="rounded-full border border-deep px-1.5 py-px text-[9px] tracking-[0.14em] text-slate uppercase">EXIF</span>
+                  </div>
+                ) : (
+                  <label class="flex items-center gap-2 px-2" title="Tanggal foto (tidak ada data EXIF)">
+                    <svg class="shrink-0 text-slate" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="5.5" width="16" height="14" rx="1.5" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></svg>
+                    <input
+                      type="date"
+                      value={p.manual_taken_at ?? ''}
+                      max={today}
+                      data-field="manual_taken_at"
+                      data-id={p.id}
+                      class="date-input block w-full cursor-pointer rounded-[3px] border border-transparent bg-transparent px-1.5 py-1 font-sans text-[12px] text-sage outline-none transition-colors hover:border-deep focus:border-slate focus:bg-ink-2"
+                    />
+                  </label>
+                )}
+                <button
+                  type="button"
+                  data-map={p.id}
+                  data-lat={p.lat ?? ''}
+                  data-lng={p.lng ?? ''}
+                  data-thumb={storage.url(p.grid_key)}
+                  class="map-open flex w-full items-center gap-2 rounded-[3px] border border-transparent px-2 py-1 text-left transition-colors hover:border-deep"
+                  title="Titik di peta hero"
+                >
+                  <svg class="shrink-0 text-slate" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z" /></svg>
+                  <span class="map-open-text px-1.5 font-sans text-[12px] text-sage"></span>
+                </button>
+                <div class="mt-1 flex items-center justify-between px-2">
+                  <span class="text-[11px] tracking-wider text-sage/55">
+                    Diupload {fmtDate(p.created_at)} · {fmtSize(p.size_bytes)}
+                  </span>
+                  <button
+                    type="button"
+                    data-delete={p.id}
+                    class="text-[11px] tracking-wider text-slate uppercase transition-colors hover:text-[#e9a99b]"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </section>
+    <datalist id="location-list">{locations.map((l) => <option value={l} />)}</datalist>
+
+    <dialog id="map-dialog" class="m-auto w-[min(1100px,94vw)] rounded-md border border-deep bg-ink-2 p-0 text-cream backdrop:bg-ink/80 backdrop:backdrop-blur-sm">
+      <div class="flex items-center justify-between gap-4 border-b border-deep px-5 py-3">
+        <div class="flex items-center gap-3">
+          <img id="map-thumb" alt="" class="size-9 rounded-[3px] object-cover" />
+          <div>
+            <p class="font-display text-lg italic leading-tight">Tempat foto ini diambil</p>
+            <p class="text-[11.5px] text-sage/70">Klik di peta untuk menaruh titik. Di website, titiknya dibulatkan sekitar 10 km.</p>
+          </div>
+        </div>
+        <button type="button" data-map-close class="text-[11px] tracking-wider text-slate uppercase hover:text-cream">Tutup</button>
+      </div>
+      <div class="p-5">
+        <div id="map-canvas" class="admin-map" style={`aspect-ratio:${MAP_ASPECT}`}>
+          <span id="map-marker" class="admin-map-marker" hidden></span>
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-4 border-t border-deep px-5 py-3">
+        <span id="map-coords" class="font-sans text-[12px] text-sage/80 [font-variant-numeric:tabular-nums]"></span>
+        <div class="flex items-center gap-4">
+          <button type="button" id="map-clear" class="text-[11px] tracking-wider text-slate uppercase hover:text-[#e9a99b]">Hapus titik</button>
+          <button type="button" id="map-save" class="rounded-full bg-cream px-4 py-1.5 text-[11px] tracking-wider text-ink uppercase disabled:opacity-40">Simpan</button>
+        </div>
+      </div>
+    </dialog>
+  </main>
+
+  <script>
+    import { project, unproject } from '../../lib/map';
+
+    const input = document.getElementById('file-input') as HTMLInputElement;
+    const zone = document.getElementById('dropzone') as HTMLLabelElement;
+    const queue = document.getElementById('queue') as HTMLUListElement;
+
+    const fmt = (b: number) => `${(b / 1024 / 1024).toFixed(1)} MB`;
+
+    function row(file: File) {
+      const li = document.createElement('li');
+      li.className = 'rounded-[3px] border border-deep bg-ink-2 px-4 py-3';
+      li.innerHTML = `
+        <div class="flex items-center justify-between gap-4 text-sm">
+          <span class="truncate text-cream" data-name></span>
+          <span class="shrink-0 font-sans text-[11px] text-sage/70" data-status>Menunggu</span>
+        </div>
+        <div class="mt-2 h-[3px] overflow-hidden rounded-full bg-deep/60">
+          <div class="h-full w-0 bg-slate transition-[width] duration-200" data-bar></div>
+        </div>`;
+      li.querySelector('[data-name]')!.textContent = `${file.name} · ${fmt(file.size)}`;
+      queue.append(li);
+      return {
+        status: (t: string, tone: 'muted' | 'ok' | 'err' = 'muted') => {
+          const s = li.querySelector<HTMLElement>('[data-status]')!;
+          s.textContent = t;
+          s.className = `shrink-0 font-sans text-[11px] ${tone === 'ok' ? 'text-sage' : tone === 'err' ? 'text-[#e9a99b]' : 'text-sage/70'}`;
+        },
+        bar: (pct: number, color?: string) => {
+          const b = li.querySelector<HTMLElement>('[data-bar]')!;
+          b.style.width = `${pct}%`;
+          if (color) b.style.background = color;
+        },
+      };
+    }
+
+    function upload(file: File, ui: ReturnType<typeof row>) {
+      return new Promise<boolean>((resolve) => {
+        const xhr = new XMLHttpRequest();
+        const body = new FormData();
+        body.append('file', file);
+        xhr.open('POST', '/api/admin/upload');
+        xhr.upload.onprogress = (e) => {
+          if (!e.lengthComputable) return;
+          const pct = Math.round((e.loaded / e.total) * 100);
+          ui.bar(pct * 0.85);
+          ui.status(pct < 100 ? `Mengupload ${pct}%` : 'Memproses…');
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            ui.bar(100, '#AEC3B0');
+            ui.status('Selesai', 'ok');
+            resolve(true);
+          } else {
+            let msg = `Gagal (${xhr.status})`;
+            try { msg = JSON.parse(xhr.responseText).error ?? msg; } catch {}
+            ui.bar(100, '#e9a99b');
+            ui.status(msg, 'err');
+            resolve(false);
+          }
+        };
+        xhr.onerror = () => { ui.bar(100, '#e9a99b'); ui.status('Koneksi terputus', 'err'); resolve(false); };
+        xhr.send(body);
+      });
+    }
+
+    let busy = false;
+    async function handle(files: FileList | File[]) {
+      const list = Array.from(files).filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|avif|tiff?)$/i.test(f.name));
+      if (!list.length || busy) return;
+      busy = true;
+      const rows = list.map((f) => ({ f, ui: row(f) }));
+      let ok = 0;
+      // Satu per satu supaya server kecil tidak kehabisan RAM
+      for (const { f, ui } of rows) if (await upload(f, ui)) ok++;
+      busy = false;
+      if (ok > 0) setTimeout(() => location.reload(), 900);
+    }
+
+    input.addEventListener('change', () => { if (input.files) handle(input.files); input.value = ''; });
+
+    ['dragenter', 'dragover'].forEach((t) =>
+      zone.addEventListener(t, (e) => { e.preventDefault(); zone.dataset.drag = ''; }),
+    );
+    ['dragleave', 'drop'].forEach((t) =>
+      zone.addEventListener(t, (e) => { e.preventDefault(); delete zone.dataset.drag; }),
+    );
+    zone.addEventListener('drop', (e) => { if (e.dataTransfer?.files) handle(e.dataTransfer.files); });
+
+    // Isian tanggal kosong ditampilkan redup
+    document.querySelectorAll<HTMLInputElement>('input[type="date"]').forEach((d) => d.classList.toggle('is-empty', !d.value));
+
+    // Simpan caption / device / lokasi / tanggal saat selesai mengetik atau memilih
+    document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-field]').forEach((el) => {
+      let saved = el.value;
+      const save = async () => {
+        if (el.value === saved) return;
+        el.classList.remove('border-[#e9a99b]');
+        const res = await fetch(`/api/admin/photos/${el.dataset.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ [el.dataset.field!]: el.value }),
+        });
+        if (el.type === 'date') el.classList.toggle('is-empty', !el.value);
+        if (res.ok) {
+          saved = el.value;
+          el.classList.add('border-sage');
+          setTimeout(() => el.classList.remove('border-sage'), 800);
+          // Tambahkan ke daftar saran supaya bisa dipilih di foto lain
+          const list = el instanceof HTMLInputElement ? el.list : null;
+          if (list && el.value.trim() && ![...list.options].some((o) => o.value === el.value.trim())) {
+            const opt = document.createElement('option');
+            opt.value = el.value.trim();
+            list.append(opt);
+          }
+        } else {
+          el.classList.add('border-[#e9a99b]');
+        }
+      };
+      if (el instanceof HTMLSelectElement || el.type === 'date') {
+        el.addEventListener('change', save);
+      } else {
+        el.addEventListener('blur', save);
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.blur(); });
+      }
+    });
+
+    // ── Titik peta ────────────────────────────────────────────
+    const mapDialog = document.getElementById('map-dialog') as HTMLDialogElement;
+    const mapCanvas = document.getElementById('map-canvas') as HTMLDivElement;
+    const mapMarker = document.getElementById('map-marker') as HTMLSpanElement;
+    const mapCoords = document.getElementById('map-coords') as HTMLSpanElement;
+    const mapSave = document.getElementById('map-save') as HTMLButtonElement;
+    const mapClear = document.getElementById('map-clear') as HTMLButtonElement;
+    const mapThumb = document.getElementById('map-thumb') as HTMLImageElement;
+    let mapBtn: HTMLButtonElement | null = null;
+    let picked: { lat: number; lng: number } | null = null;
+
+    const fmtCoord = (c: { lat: number; lng: number }) =>
+      `${Math.abs(c.lat).toFixed(2)}° ${c.lat >= 0 ? 'LU' : 'LS'}, ${Math.abs(c.lng).toFixed(2)}° ${c.lng >= 0 ? 'BT' : 'BB'}`;
+    const coordsOf = (btn: HTMLElement) =>
+      btn.dataset.lat && btn.dataset.lng ? { lat: Number(btn.dataset.lat), lng: Number(btn.dataset.lng) } : null;
+    const labelMapBtn = (btn: HTMLElement) => {
+      const c = coordsOf(btn);
+      const text = btn.querySelector('.map-open-text')!;
+      text.textContent = c ? fmtCoord(c) : 'Pilih titik di peta…';
+      text.classList.toggle('text-slate/80', !c);
+    };
+    const placeMarker = (c: { lat: number; lng: number } | null) => {
+      mapMarker.hidden = !c;
+      if (c) {
+        const { x, y } = project(c.lat, c.lng);
+        mapMarker.style.left = `${x}%`;
+        mapMarker.style.top = `${y}%`;
+      }
+      mapCoords.textContent = c ? fmtCoord(c) : 'Belum ada titik';
+    };
+
+    document.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
+      labelMapBtn(btn);
+      btn.addEventListener('click', () => {
+        mapBtn = btn;
+        picked = coordsOf(btn);
+        mapThumb.src = btn.dataset.thumb!;
+        placeMarker(picked);
+        mapSave.disabled = true;
+        mapClear.hidden = !picked;
+        mapDialog.showModal();
+      });
+    });
+    mapCanvas.addEventListener('click', (e) => {
+      const r = mapCanvas.getBoundingClientRect();
+      picked = unproject(((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100);
+      placeMarker(picked);
+      mapSave.disabled = false;
+    });
+    const saveCoords = async (coords: { lat: number; lng: number } | null) => {
+      if (!mapBtn) return;
+      mapSave.disabled = true;
+      const res = await fetch(`/api/admin/photos/${mapBtn.dataset.map}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coords }),
+      });
+      if (!res.ok) {
+        mapCoords.textContent = 'Gagal menyimpan, coba lagi';
+        mapSave.disabled = false;
+        return;
+      }
+      const data = (await res.json()) as { coords: { lat: number; lng: number } | null };
+      mapBtn.dataset.lat = data.coords ? String(data.coords.lat) : '';
+      mapBtn.dataset.lng = data.coords ? String(data.coords.lng) : '';
+      labelMapBtn(mapBtn);
+      mapDialog.close();
+    };
+    mapSave.addEventListener('click', () => saveCoords(picked));
+    mapClear.addEventListener('click', () => saveCoords(null));
+    mapDialog.querySelector('[data-map-close]')!.addEventListener('click', () => mapDialog.close());
+    mapDialog.addEventListener('click', (e) => { if (e.target === mapDialog) mapDialog.close(); });
+
+    // ── Daftar device ─────────────────────────────────────────
+    const chips = document.getElementById('device-chips') as HTMLUListElement;
+    const emptyMsg = document.getElementById('device-empty') as HTMLParagraphElement;
+    const msg = document.getElementById('device-msg') as HTMLParagraphElement;
+    const nameInput = document.getElementById('device-name') as HTMLInputElement;
+
+    const showMsg = (text: string) => {
+      msg.textContent = text;
+      msg.classList.toggle('hidden', !text);
+    };
+
+    function renderDevices(devices: string[]) {
+      chips.replaceChildren(
+        ...devices.map((d) => {
+          const li = document.createElement('li');
+          li.dataset.device = d;
+          li.className = 'inline-flex items-center gap-1 rounded-full border border-deep bg-ink-2 py-1 pr-1 pl-3 font-sans text-[13px] text-sage';
+          const label = document.createElement('span');
+          label.textContent = d;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.removeDevice = d;
+          btn.setAttribute('aria-label', `Hapus ${d}`);
+          btn.className = 'grid size-6 place-items-center rounded-full text-slate transition-colors hover:bg-deep hover:text-[#e9a99b]';
+          btn.textContent = '×';
+          li.append(label, btn);
+          return li;
+        }),
+      );
+      emptyMsg.classList.toggle('hidden', devices.length > 0);
+
+      // Perbarui pilihan di semua dropdown, tanpa mengubah device yang sedang dipilih
+      document.querySelectorAll<HTMLSelectElement>('select[data-field="camera"]').forEach((sel) => {
+        const current = sel.value;
+        const match = current ? devices.find((d) => d.toLowerCase() === current.toLowerCase()) : undefined;
+        const options = [new Option('Pilih device…', ''), ...devices.map((d) => new Option(d, d))];
+        if (current && !match) options.push(new Option(`${current} (belum di daftar)`, current));
+        sel.replaceChildren(...options);
+        sel.value = match ?? current;
+      });
+    }
+
+    async function deviceRequest(method: 'POST' | 'DELETE', name: string) {
+      const res = await fetch('/api/admin/devices', {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showMsg(data.error ?? 'Gagal menyimpan');
+        return false;
+      }
+      showMsg('');
+      renderDevices(data.devices);
+      return true;
+    }
+
+    document.getElementById('device-form')!.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (await deviceRequest('POST', nameInput.value)) {
+        document.querySelector(`[data-suggest-device="${CSS.escape(nameInput.value.trim())}"]`)?.remove();
+        nameInput.value = '';
+        nameInput.focus();
+      }
+    });
+
+    chips.addEventListener('click', async (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-remove-device]');
+      if (!btn) return;
+      const name = btn.dataset.removeDevice!;
+      if (!confirm(`Hapus "${name}" dari daftar? Foto yang sudah memakai device ini tidak berubah.`)) return;
+      await deviceRequest('DELETE', name);
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-suggest-device]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (await deviceRequest('POST', btn.dataset.suggestDevice!)) btn.remove();
+        const wrap = document.getElementById('device-suggest');
+        if (wrap && !wrap.querySelector('[data-suggest-device]')) wrap.remove();
+      }),
+    );
+
+    document.querySelectorAll<HTMLButtonElement>('[data-delete]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (!confirm('Hapus foto ini? File aslinya juga ikut terhapus permanen.')) return;
+        btn.textContent = 'Menghapus…';
+        const res = await fetch(`/api/admin/photos/${btn.dataset.delete}`, { method: 'DELETE' });
+        if (res.ok) document.querySelector(`[data-photo="${btn.dataset.delete}"]`)?.remove();
+        else btn.textContent = 'Gagal';
+      }),
+    );
+  </script>
+</Base>

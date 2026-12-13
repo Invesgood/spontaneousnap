@@ -1,0 +1,880 @@
+---
+import Base from '../layouts/Base.astro';
+import { listPhotos, photoDate } from '../lib/db';
+import { storage } from '../lib/storage';
+import { ASPECT, DOT_ROWS, projectIn, regionAspect, regionFor, regionKey } from '../lib/heromap';
+
+const photos = listPhotos();
+
+const pad = (n: number) => String(n).padStart(3, '0');
+
+const items = photos.map((p, i) => ({
+  id: p.id,
+  n: photos.length - i,
+  grid: storage.url(p.grid_key),
+  full: storage.url(p.full_key),
+  original: storage.url(p.original_key),
+  w: p.width,
+  h: p.height,
+  color: p.color,
+  caption: p.caption,
+  // Kosong kalau foto tidak punya tanggal EXIF dan belum diisi manual
+  date: photoDate(p) ?? '',
+  camera: p.camera,
+  location: p.location,
+  lens: p.lens,
+  settings: p.settings,
+  size: p.size_bytes,
+  name: p.original_name,
+}));
+
+const latest = items.find((p) => p.date)?.date ?? '—';
+
+// Film strip di hero: maksimal 12 foto terbaru, diulang sampai cukup panjang untuk berputar mulus
+const stripSrc = items.slice(0, 12).map((p, i) => ({ i, src: p.grid, color: p.color, w: p.w, h: p.h }));
+const fill = <T,>(arr: T[], min: number) => {
+  const out: T[] = [];
+  while (arr.length && out.length < min) out.push(...arr);
+  return out;
+};
+// Desktop: dua kolom vertikal (naik & turun)
+const stripCols = [
+  fill(stripSrc.filter((_, i) => i % 2 === 0), 5),
+  fill(stripSrc.length > 1 ? stripSrc.filter((_, i) => i % 2 === 1) : stripSrc, 5),
+];
+// HP/tablet: satu baris horizontal
+const stripRow = fill(stripSrc, 8);
+
+// Foto di peta hero. Koordinat dibulatkan ke 1 desimal (±11 km) supaya lokasi persis tidak bocor.
+// Foto yang posisinya berdekatan di peta digabung jadi satu titik; saat di-hover fotonya disebar seperti kipas.
+type PinPhoto = { i: number; src: string; color: string; location: string };
+type Pin = { x: number; y: number; mx: number; my: number; photos: PinPhoto[] };
+// Peta otomatis di-zoom ke semua tempat yang ada fotonya (pakai koordinat yang sudah dibulatkan)
+const located = photos
+  .map((p, i) => ({ p, i }))
+  .filter(({ p }) => p.lat != null && p.lng != null)
+  .map(({ p, i }) => ({ p, i, lat: Math.round(p.lat! * 10) / 10, lng: Math.round(p.lng! * 10) / 10 }));
+// Desktop dan HP punya wilayah sendiri: di HP petanya lebih kotak jadi zoom-nya lebih dekat
+const regionD = regionFor(located, ASPECT.desktop);
+const regionM = regionFor(located, ASPECT.mobile);
+const aspectD = regionAspect(regionD);
+const mapStyle = [
+  `--ar-d:${aspectD.toFixed(4)}`,
+  `--ar-m:${regionAspect(regionM).toFixed(4)}`,
+  `--map-d:url('/hero-map.svg?r=${regionKey(regionD)}&n=${DOT_ROWS.desktop}')`,
+  `--map-m:url('/hero-map.svg?r=${regionKey(regionM)}&n=${DOT_ROWS.mobile}')`,
+].join(';');
+const pins: Pin[] = [];
+located.forEach(({ p, i, lat, lng }) => {
+  const { x, y } = projectIn(regionD, lat, lng);
+  const photo = { i, src: items[i].grid, color: p.color, location: p.location ?? '' };
+  // Jarak dalam persen lebar peta; tinggi dikonversi lewat rasio peta
+  const near = pins.find((q) => Math.hypot(q.x - x, (q.y - y) / aspectD) < 3.5);
+  if (near) near.photos.push(photo);
+  else {
+    const m = projectIn(regionM, lat, lng);
+    pins.push({ x, y, mx: m.x, my: m.y, photos: [photo] });
+  }
+});
+const pinPos = (pin: Pin) => `--x:${pin.x.toFixed(2)}%;--y:${pin.y.toFixed(2)}%;--mx:${pin.mx.toFixed(2)}%;--my:${pin.my.toFixed(2)}%`;
+const FAN_MAX = 8; // foto yang ikut disebar; sisanya tetap terhitung di angka
+const pinLabel = (pin: Pin) => [...new Set(pin.photos.map((p) => p.location).filter(Boolean))].slice(0, 2).join(' · ');
+
+// JSON aman untuk disisipkan di <script>
+const json = JSON.stringify(items).replace(/</g, '\\u003c');
+---
+
+<Base>
+  <header class="sticky top-0 z-40 border-b border-transparent bg-ink/75 backdrop-blur-md transition-colors" data-header>
+    <div class="mx-auto flex max-w-[1800px] items-center justify-between px-5 py-4 sm:px-10">
+      <a href="/" class="font-display text-[1.35rem] italic text-cream sm:text-2xl">spontaneous snaps</a>
+      <span class="eyebrow hidden sm:inline">{pad(items.length)} frames</span>
+    </div>
+  </header>
+
+  <section class="mx-auto max-w-[1800px] px-5 sm:px-10">
+    <div class="grid items-center gap-x-16 lg:mb-20 lg:grid-cols-[1.9fr_1fr] lg:gap-x-12">
+      <div class="relative isolate pt-10 pb-10 sm:pt-20 lg:py-14">
+        <p class="eyebrow">Seen along the way</p>
+        <h1 class="sr-only">spontaneous snaps</h1>
+        <div class="hero-map" style={mapStyle}>
+          <div class="hero-map-dots" aria-hidden="true"></div>
+          {pins.map((pin) =>
+            pin.photos.length === 1 ? (
+              <button
+                type="button"
+                data-goto={pin.photos[0].i}
+                class="map-pin"
+                style={`${pinPos(pin)};--c:${pin.photos[0].color}`}
+                aria-label={pinLabel(pin) || 'Photo'}
+              >
+                <img src={pin.photos[0].src} alt="" loading="lazy" decoding="async" />
+                {pinLabel(pin) && <span class="map-pin-label">{pinLabel(pin)}</span>}
+              </button>
+            ) : (
+              <div
+                class="map-pin is-cluster"
+                style={`${pinPos(pin)};--n:${Math.min(pin.photos.length, FAN_MAX)}`}
+                data-cluster
+                tabindex="0"
+                role="group"
+                aria-label={[pinLabel(pin), `${pin.photos.length} photos`].filter(Boolean).join(', ')}
+              >
+                {pin.photos.slice(0, FAN_MAX).map((ph, k) => (
+                  <button
+                    type="button"
+                    data-goto={ph.i}
+                    class="map-fan-item"
+                    style={`--k:${k};--c:${ph.color}`}
+                    title={ph.location || undefined}
+                    aria-label={ph.location || `Photo ${k + 1}`}
+                  >
+                    <img src={ph.src} alt="" loading="lazy" decoding="async" />
+                  </button>
+                ))}
+                <span class="map-pin-count">{pin.photos.length}</span>
+                {pinLabel(pin) && <span class="map-pin-label">{pinLabel(pin)}</span>}
+              </div>
+            ),
+          )}
+        </div>
+        <p class="mt-6 max-w-md text-[15px] leading-relaxed text-sage/90 sm:mt-8">
+          A quiet archive of unplanned moments: light, people and places, kept exactly as they were caught.
+        </p>
+        <dl class="mt-7 flex gap-10 sm:mt-9 sm:gap-12">
+          <div>
+            <dt class="eyebrow">Frames</dt>
+            <dd class="mt-1 font-display text-[1.75rem] leading-tight text-cream [font-variant-numeric:lining-nums] sm:text-4xl">{items.length}</dd>
+          </div>
+          <div>
+            <dt class="eyebrow">Latest</dt>
+            <dd class="mt-1 font-display text-[1.75rem] leading-tight text-cream [font-variant-numeric:lining-nums] sm:text-4xl">{latest}</dd>
+          </div>
+        </dl>
+      </div>
+
+      {
+        stripCols[0].length > 0 && (
+          <div class="vstrip" aria-hidden="true">
+            {stripCols.map((col, c) => (
+              <div class="vstrip-col">
+                <div class:list={['vstrip-track', c === 1 && 'is-down']}>
+                  {[...col, ...col].map((s) => (
+                    <button type="button" tabindex="-1" data-goto={s.i} class="vstrip-item" style={`background:${s.color};aspect-ratio:${s.w}/${s.h}`}>
+                      <img src={s.src} alt="" loading="lazy" decoding="async" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      }
+    </div>
+
+    {
+      stripRow.length > 0 && (
+        <div class="mb-3 lg:hidden">
+          <span class="eyebrow">Recent</span>
+        </div>
+        <div class="hstrip" aria-hidden="true">
+          <div class="hstrip-track" style={`--dur:${stripRow.length * 6}s`}>
+            {[...stripRow, ...stripRow].map((s) => (
+              <button type="button" tabindex="-1" data-goto={s.i} class="hstrip-item" style={`background:${s.color};aspect-ratio:${s.w}/${s.h}`}>
+                <img src={s.src} alt="" loading="lazy" decoding="async" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )
+    }
+  </section>
+
+  <main class="mx-auto max-w-[1800px] px-5 pb-32 sm:px-10">
+    {
+      items.length === 0 ? (
+        <div class="grid place-items-center rounded-sm border border-dashed border-deep py-32 text-center">
+          <p class="font-display text-4xl italic text-sage">Nothing here yet.</p>
+          <p class="eyebrow mt-4">
+            Upload your first frame from <a href="/admin" class="text-cream underline decoration-slate underline-offset-4">/admin</a>
+          </p>
+        </div>
+      ) : (
+        <div class="mb-8 flex items-baseline justify-between border-t border-deep pt-5 sm:mb-10">
+          <h2 class="eyebrow">All frames</h2>
+          <span class="eyebrow">{pad(items.length)}</span>
+        </div>
+        <ul class="justified">
+          {items.map((p, i) => {
+            const ar = p.w / p.h;
+            const px = (rowH: number) => Math.round(ar * rowH * 1.4);
+            return (
+              <li style={`--ar:${ar.toFixed(4)}`}>
+                <button
+                  type="button"
+                  class="photo-card group block w-full cursor-zoom-in text-left"
+                  data-open={i}
+                  aria-label={p.caption ? `Open: ${p.caption}` : `Open frame ${p.n}`}
+                >
+                  <div
+                    class="photo-frame relative overflow-hidden rounded-[3px]"
+                    data-thumb={i}
+                    style={`background:${p.color};aspect-ratio:${p.w}/${p.h}`}
+                  >
+                    <img
+                      src={p.grid}
+                      srcset={`${p.grid} 1200w, ${p.full} 2560w`}
+                      sizes={`(min-width:1024px) min(${px(340)}px, 100vw), (min-width:640px) min(${px(260)}px, 100vw), 100vw`}
+                      width={p.w}
+                      height={p.h}
+                      alt={p.caption || `Frame ${p.n}`}
+                      loading={i < 8 ? 'eager' : 'lazy'}
+                      decoding="async"
+                      class="photo-img h-full w-full object-cover"
+                    />
+                    <div class="pointer-events-none absolute inset-0 rounded-[3px] ring-1 ring-cream/5 ring-inset" />
+                  </div>
+                  <div class="photo-text mt-3">
+                  {p.date && <p class="truncate text-[12px] tracking-[0.08em] text-sage/70 uppercase transition-colors group-hover:text-sage">{p.date}</p>}
+                  {p.caption && <p class="mt-1 line-clamp-2 first:mt-0 font-display text-[1.45rem] leading-tight text-cream/90 italic">{p.caption}</p>}
+                  {(p.location || p.camera) && (
+                    <p class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-sage/70 first:mt-0">
+                      {p.location && (
+                        <span class="inline-flex min-w-0 items-center gap-1.5">
+                          <svg class="shrink-0 text-slate" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z" /><circle cx="12" cy="10" r="2.3" /></svg>
+                          <span class="truncate">{p.location}</span>
+                        </span>
+                      )}
+                      {p.camera && (
+                        <span class="inline-flex min-w-0 items-center gap-1.5">
+                          <svg class="shrink-0 text-slate" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" /><circle cx="12" cy="13.5" r="3.5" /></svg>
+                          <span class="truncate">{p.camera}</span>
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  </div>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )
+    }
+  </main>
+
+  <footer class="border-t border-deep/70">
+    <div class="mx-auto flex max-w-[1800px] flex-col gap-3 px-5 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-10">
+      <span class="font-display text-3xl italic text-sage">spontaneous snaps</span>
+      <span class="eyebrow">© {new Date().getFullYear()} · every frame kept at full resolution</span>
+    </div>
+  </footer>
+
+  <dialog
+    id="lightbox"
+    class="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent p-0 text-cream backdrop:bg-transparent"
+    aria-label="Photo viewer"
+  >
+    <div data-lb="bg" class="absolute inset-0 bg-ink"></div>
+    <div class="relative flex h-full flex-col">
+      <div class="lb-ui flex items-center justify-between px-5 py-4 sm:px-8">
+        <span class="eyebrow" data-lb="counter"></span>
+        <div class="flex items-center gap-2">
+          <a
+            data-lb="original"
+            target="_blank"
+            rel="noopener"
+            class="eyebrow rounded-full border border-deep px-4 py-2 transition-colors hover:border-slate hover:text-cream"
+          >Original ↗</a>
+          <button
+            type="button"
+            data-lb="close"
+            aria-label="Close"
+            class="grid size-10 place-items-center rounded-full text-sage transition-colors hover:bg-deep/60 hover:text-cream"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 5l14 14M19 5L5 19" /></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-24" data-lb="stage">
+        <button
+          type="button"
+          data-lb="prev"
+          aria-label="Previous"
+          class="lb-nav left-6 fixed top-1/2 z-10 hidden size-12 -translate-y-1/2 place-items-center rounded-full border border-deep bg-ink-2/70 text-sage transition-colors duration-200 hover:border-slate hover:bg-deep/70 hover:text-cream sm:grid"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <img data-lb="img" alt="" decoding="async" class="h-auto max-h-full w-auto max-w-full rounded-[3px] object-contain select-none" draggable="false" />
+        <button
+          type="button"
+          data-lb="next"
+          aria-label="Next"
+          class="lb-nav right-6 fixed top-1/2 z-10 hidden size-12 -translate-y-1/2 place-items-center rounded-full border border-deep bg-ink-2/70 text-sage transition-colors duration-200 hover:border-slate hover:bg-deep/70 hover:text-cream sm:grid"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5l7 7-7 7" /></svg>
+        </button>
+      </div>
+
+      <div class="lb-ui grid gap-3 px-5 pt-4 pb-6 sm:grid-cols-[1fr_auto] sm:items-end sm:px-8">
+        <div class="min-w-0">
+          <p data-lb="caption" class="font-display text-3xl leading-tight italic sm:text-4xl"></p>
+          <p data-lb="date" class="eyebrow mt-2"></p>
+        </div>
+        <p data-lb="meta" class="text-[12.5px] leading-relaxed whitespace-pre-line text-sage/70 sm:text-right"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="view-cursor" aria-hidden="true"><span>View</span></div>
+
+  <noscript><style>.photo-img { opacity: 1 }</style></noscript>
+  <script type="application/json" id="photos-data" set:html={json} />
+
+  <script>
+    interface Item {
+      id: string; n: number; grid: string; full: string; original: string;
+      w: number; h: number; color: string; caption: string; date: string;
+      camera: string | null; location: string | null; lens: string | null; settings: string | null;
+      size: number; name: string;
+    }
+
+    const items: Item[] = JSON.parse(document.getElementById('photos-data')!.textContent || '[]');
+    const pad = (n: number) => String(n).padStart(2, '0');
+
+    // Fade-in saat foto selesai dimuat
+    document.querySelectorAll<HTMLImageElement>('.photo-img').forEach((img) => {
+      const done = () => img.classList.add('is-loaded');
+      if (img.complete && img.naturalWidth) done();
+      else img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+    });
+
+    // Garis header muncul setelah scroll
+    const header = document.querySelector<HTMLElement>('[data-header]');
+    const onScroll = () => header?.classList.toggle('border-deep/60', window.scrollY > 24);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
+
+    // ── Kursor "View" (hanya mouse) ─────────────────────────────
+    const cursor = document.querySelector<HTMLElement>('.view-cursor')!;
+    const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    let cx = -200, cy = -200, tx = -200, ty = -200, cursorLoop = 0;
+    const moveCursor = () => {
+      cx += (tx - cx) * 0.2;
+      cy += (ty - cy) * 0.2;
+      cursor.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+      cursorLoop = Math.abs(tx - cx) + Math.abs(ty - cy) > 0.3 ? requestAnimationFrame(moveCursor) : 0;
+    };
+    if (finePointer) {
+      window.addEventListener('pointermove', (e) => {
+        tx = e.clientX;
+        ty = e.clientY;
+        if (!cursor.classList.contains('is-active')) { cx = tx; cy = ty; }
+        if (!cursorLoop) cursorLoop = requestAnimationFrame(moveCursor);
+      }, { passive: true });
+      document.querySelectorAll<HTMLElement>('.photo-card').forEach((card) => {
+        card.addEventListener('pointerenter', () => cursor.classList.add('is-active'));
+        card.addEventListener('pointerleave', () => cursor.classList.remove('is-active'));
+      });
+    }
+
+    // ── Lightbox ────────────────────────────────────────────────
+    const dlg = document.getElementById('lightbox') as HTMLDialogElement;
+    const el = <T extends HTMLElement>(k: string) => dlg.querySelector<T>(`[data-lb="${k}"]`)!;
+    const img = el<HTMLImageElement>('img');
+    const stage = el('stage');
+    const bg = el('bg');
+    const ui = [...dlg.querySelectorAll<HTMLElement>('.lb-ui')];
+    const nav = [...dlg.querySelectorAll<HTMLElement>('.lb-nav')];
+    const frames = [...document.querySelectorAll<HTMLElement>('[data-thumb]')];
+    let current = -1;
+    let busy = false;
+
+    const mod = (i: number) => ((i % items.length) + items.length) % items.length;
+    const abs = (src: string) => new URL(src, location.href).href;
+    const thumbImg = (i: number) => frames[i]?.querySelector('img') ?? null;
+
+    // Gambar yang sudah diunduh + di-decode, supaya tampil sekali jadi (tanpa "pop" dua kali)
+    const ready = new Map<string, Promise<boolean>>();
+    const done = new Set<string>();
+    function warm(src: string): Promise<boolean> {
+      const key = abs(src);
+      let pr = ready.get(key);
+      if (!pr) {
+        const i = new Image();
+        i.decoding = 'async';
+        i.src = key;
+        pr = i.decode().then(() => (done.add(key), true), () => false);
+        ready.set(key, pr);
+      }
+      return pr;
+    }
+    const isReady = (src: string) => done.has(abs(src));
+    const within = (pr: Promise<boolean>, ms: number) =>
+      Promise.race([pr, new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
+
+    /** Tampilkan foto ke-index. `src` = gambar yang sudah siap; kalau bukan versi besar, versi besar menyusul diam-diam. */
+    function show(index: number, src?: string) {
+      if (!items.length) return;
+      current = mod(index);
+      const p = items[current];
+
+      img.width = p.w;
+      img.height = p.h;
+      img.alt = p.caption || `Frame ${p.n}`;
+      const thumb = thumbImg(current);
+      const chosen = src ?? (isReady(p.full) ? p.full : thumb?.complete && thumb.currentSrc ? thumb.currentSrc : p.grid);
+      img.src = abs(chosen);
+      if (img.src !== abs(p.full)) {
+        // Versi besar (ukuran sama) ditukar setelah selesai di-decode: hanya jadi lebih tajam, tanpa kedip
+        warm(p.full).then((ok) => { if (ok && items[current] === p) img.src = abs(p.full); });
+      }
+
+      el('counter').textContent = `${pad(current + 1)} / ${pad(items.length)}`;
+      el('caption').textContent = p.caption;
+      el('date').textContent = [p.date, p.location].filter(Boolean).join(' · ');
+
+      const mb = (p.size / 1024 / 1024).toFixed(1);
+      const ext = p.name.split('.').pop()?.toUpperCase() ?? '';
+      el('meta').textContent = [
+        [p.camera, p.lens].filter(Boolean).join(' · '),
+        p.settings,
+        `${p.w} × ${p.h} · ${mb} MB ${ext}`,
+      ].filter(Boolean).join('\n');
+
+      el<HTMLAnchorElement>('original').href = p.original;
+      history.replaceState(null, '', `#${p.id}`);
+
+      // Siapkan foto sebelah kiri & kanan lebih awal
+      if (items.length > 1) {
+        warm(items[mod(current + 1)].full);
+        warm(items[mod(current - 1)].full);
+      }
+    }
+
+    // Transform yang membuat gambar lightbox tepat menutupi thumbnail di grid
+    // Keyframe yang membuat gambar lightbox tampil persis seperti thumbnail di grid.
+    // Thumbnail bisa terpotong (kotak 4:5), jadi pakai skala seragam + clip-path supaya tidak gepeng.
+    const OPEN_CLIP = 'inset(0px 0px 0px 0px round 3px)';
+    function flipFrom(from: DOMRect, to: DOMRect): Keyframe {
+      const s = Math.max(from.width / to.width, from.height / to.height);
+      const ix = Math.max(0, (to.width - from.width / s) / 2);
+      const iy = Math.max(0, (to.height - from.height / s) / 2);
+      const tx = from.left - to.left - s * ix;
+      const ty = from.top - to.top - s * iy;
+      return {
+        transform: `translate(${tx}px, ${ty}px) scale(${s})`,
+        clipPath: `inset(${iy}px ${ix}px ${iy}px ${ix}px round ${3 / s}px)`,
+      };
+    }
+    const flipTo: Keyframe = { transform: 'none', clipPath: OPEN_CLIP };
+    const inView = (r: DOMRect) => r.bottom > 0 && r.top < innerHeight && r.width > 0;
+    const setThumbHidden = (i: number, hidden: boolean) => {
+      const f = frames[i];
+      if (f) f.style.visibility = hidden ? 'hidden' : '';
+    };
+
+    async function open(index: number) {
+      if (dlg.open || busy) return;
+      busy = true;
+      cursor.classList.remove('is-active');
+      show(index);
+      dlg.showModal();
+      document.documentElement.style.overflow = 'hidden';
+
+      if (!reduceMotion) {
+        img.style.transformOrigin = '0 0';
+        const from = frames[current]?.getBoundingClientRect();
+        const to = img.getBoundingClientRect();
+        const anims = [
+          bg.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' }),
+          ...nav.map((n) => n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, delay: 180, easing: 'ease-out', fill: 'backwards' })),
+          ...ui.map((u) =>
+            u.animate(
+              [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
+              { duration: 450, delay: 180, easing: EASE, fill: 'backwards' },
+            ),
+          ),
+        ];
+        if (from && inView(from) && to.width) {
+          setThumbHidden(current, true);
+          anims.push(img.animate([flipFrom(from, to), flipTo], { duration: 620, easing: EASE }));
+        } else {
+          anims.push(img.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: EASE }));
+        }
+        await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+      }
+      busy = false;
+    }
+
+    async function close() {
+      if (!dlg.open || busy) return;
+      busy = true;
+      stopNav();
+      const index = current;
+
+      if (!reduceMotion) {
+        // Pastikan thumbnail foto ini terlihat supaya animasi bisa "kembali" ke sana
+        let from = frames[index]?.getBoundingClientRect();
+        if (from && !inView(from)) {
+          window.scrollTo({ top: scrollY + from.top - (innerHeight - from.height) / 2, behavior: 'instant' });
+          from = frames[index].getBoundingClientRect();
+        }
+        const to = img.getBoundingClientRect();
+        img.style.transformOrigin = '0 0';
+        const anims = [
+          bg.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: 'ease-in-out', fill: 'forwards' }),
+          ...[...ui, ...nav].map((u) => u.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' })),
+        ];
+        if (from && inView(from) && to.width) {
+          setThumbHidden(index, true);
+          anims.push(img.animate([flipTo, flipFrom(from, to)], { duration: 520, easing: EASE, fill: 'forwards' }));
+        } else {
+          anims.push(img.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 260, fill: 'forwards' }));
+        }
+        await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+        dlg.close();
+        anims.forEach((a) => a.cancel());
+      } else {
+        dlg.close();
+      }
+      setThumbHidden(index, false);
+      busy = false;
+    }
+
+    // Pindah foto: foto lama memudar keluar sementara foto berikutnya disiapkan,
+    // lalu foto baru masuk SEKALI dalam kualitas penuh. Tekanan cepat tetap dihitung semua.
+    let navOut: Animation | null = null;
+    let navIn: Animation | null = null;
+    let navigating = false;
+    let navTarget = 0;
+
+    function stopNav() {
+      navOut?.cancel();
+      navIn?.cancel();
+      navOut = navIn = null;
+      navigating = false;
+    }
+
+    async function go(delta: number) {
+      if (busy || !items.length) return; // sedang buka/tutup
+      if (reduceMotion) return show(current + delta);
+
+      navTarget = (navigating ? navTarget : current) + delta;
+      if (navigating) return; // tujuan sudah diperbarui, animasi yang berjalan akan memakainya
+      navigating = true;
+
+      navIn?.cancel();
+      navIn = null;
+      const prev = current;
+      const shift = delta > 0 ? 28 : -28;
+      img.style.transformOrigin = '50% 50%';
+      const out = (navOut = img.animate(
+        [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-shift}px)` }],
+        { duration: 160, easing: 'ease-in', fill: 'forwards' },
+      ));
+
+      // Mulai siapkan tujuan bersamaan dengan animasi keluar
+      warm(items[mod(navTarget)].full);
+      await out.finished.catch(() => {});
+      if (navOut !== out) return; // dibatalkan (lightbox ditutup)
+
+      // Tunggu foto tujuan siap: versi besar kalau bisa (maks ~0,4 dtk), kalau belum pakai versi kecil
+      let target: number;
+      let src: string;
+      do {
+        target = navTarget;
+        const p = items[mod(target)];
+        if (await within(warm(p.full), 400)) src = p.full;
+        else {
+          await within(warm(p.grid), 400);
+          src = p.grid;
+        }
+      } while (target !== navTarget && navOut === out);
+      if (navOut !== out) return;
+
+      setThumbHidden(prev, false);
+      show(target, src);
+      out.cancel();
+      navOut = null;
+      navigating = false;
+      navIn = img.animate(
+        [{ opacity: 0, transform: `translateX(${shift}px)` }, { opacity: 1, transform: 'none' }],
+        { duration: 380, easing: EASE },
+      );
+      navIn.onfinish = () => (navIn = null);
+    }
+
+    // Mulai siapkan versi besar saat kursor/jari menyentuh foto, supaya terbuka langsung tajam
+    document.querySelectorAll<HTMLElement>('[data-open]').forEach((btn) =>
+      btn.addEventListener('pointerenter', () => warm(items[Number(btn.dataset.open)].full), { once: true }),
+    );
+
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+    dlg.addEventListener('close', () => {
+      document.documentElement.style.overflow = '';
+      history.replaceState(null, '', location.pathname + location.search);
+      frames.forEach((f) => (f.style.visibility = ''));
+    });
+
+    document.querySelectorAll<HTMLElement>('[data-open]').forEach((btn) =>
+      btn.addEventListener('click', () => open(Number(btn.dataset.open))),
+    );
+    el('close').addEventListener('click', () => close());
+    el('prev').addEventListener('click', () => go(-1));
+    el('next').addEventListener('click', () => go(1));
+    stage.addEventListener('click', (e) => { if (e.target === stage) close(); });
+
+    document.addEventListener('keydown', (e) => {
+      if (!dlg.open) return;
+      if (e.key === 'ArrowRight') go(1);
+      if (e.key === 'ArrowLeft') go(-1);
+    });
+
+    // Geser (swipe) di HP: kiri/kanan pindah foto, tarik ke bawah untuk menutup
+    let startX = 0;
+    let startY = 0;
+    stage.addEventListener('touchstart', (e) => { startX = e.touches[0].clientX; startY = e.touches[0].clientY; }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+      else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close();
+    });
+
+    // Klik foto di film strip: gulir ke foto itu di galeri lalu sorot sebentar (bukan langsung membuka detail)
+    // Titik gabungan di peta: di desktop terbuka saat hover, di HP dibuka dengan tap
+    const clusters = [...document.querySelectorAll<HTMLElement>('[data-cluster]')];
+    const closeClusters = (except?: HTMLElement) => clusters.forEach((c) => c !== except && c.classList.remove('is-open'));
+    clusters.forEach((c) => {
+      c.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('[data-goto]') && c.classList.contains('is-open')) {
+          c.classList.remove('is-open');
+          return;
+        }
+        if (!(e.target as HTMLElement).closest('[data-goto]') || !matchMedia('(hover: hover)').matches) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          closeClusters(c);
+          c.classList.toggle('is-open');
+        }
+      }, true);
+      c.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { c.classList.remove('is-open'); c.blur(); }
+      });
+    });
+    document.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('[data-cluster]')) closeClusters();
+    });
+
+    document.querySelectorAll<HTMLElement>('[data-goto]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const frame = frames[Number(btn.dataset.goto)];
+        if (!frame) return;
+        frame.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+        frame.classList.remove('is-highlight');
+        void frame.offsetWidth; // mulai ulang animasi kalau diklik lagi
+        frame.classList.add('is-highlight');
+        frame.addEventListener('animationend', () => frame.classList.remove('is-highlight'), { once: true });
+      }),
+    );
+
+    // ── Galeri: baris seimbang ─────────────────────────────────
+    // Foto dibagi ke beberapa baris dengan total "lebar" yang semirip mungkin,
+    // lalu tiap baris direntangkan penuh. Hasilnya semua baris rata kiri-kanan,
+    // termasuk baris terakhir, dan tingginya mirip satu sama lain.
+    const gallery = document.querySelector<HTMLElement>('.justified');
+
+    /** Bagi deret rasio menjadi k baris berurutan dengan total paling merata. Mengembalikan jumlah foto per baris. */
+    function balance(a: number[], k: number): number[] {
+      const n = a.length;
+      if (k >= n) return a.map(() => 1);
+      if (k <= 1) return [n];
+      const pre = [0];
+      for (const x of a) pre.push(pre[pre.length - 1] + x);
+      const ideal = pre[n] / k;
+      const cost = (i: number, j: number) => (pre[j] - pre[i] - ideal) ** 2;
+      // dp[r][j] = biaya minimum untuk j foto pertama dalam r baris
+      const dp = Array.from({ length: k + 1 }, () => new Float64Array(n + 1).fill(Infinity));
+      const cut = Array.from({ length: k + 1 }, () => new Int32Array(n + 1));
+      dp[0][0] = 0;
+      for (let r = 1; r <= k; r++) {
+        for (let j = r; j <= n - (k - r); j++) {
+          for (let i = r - 1; i < j; i++) {
+            const c = dp[r - 1][i] + cost(i, j);
+            if (c < dp[r][j]) { dp[r][j] = c; cut[r][j] = i; }
+          }
+        }
+      }
+      const sizes: number[] = [];
+      for (let r = k, j = n; r > 0; r--) { const i = cut[r][j]; sizes.unshift(j - i); j = i; }
+      return sizes;
+    }
+
+    function layoutGallery() {
+      if (!gallery) return;
+      gallery.querySelectorAll('.row-break').forEach((b) => b.remove());
+      const lis = [...gallery.children].filter((el): el is HTMLLIElement => el.tagName === 'LI');
+      lis.forEach((li) => (li.style.flexBasis = ''));
+      gallery.classList.remove('is-balanced');
+
+      const W = gallery.clientWidth;
+      if (innerWidth < 640 || !W || lis.length < 2) return; // HP: satu kolom, tidak perlu
+      const target = innerWidth >= 1024 ? 340 : 260;
+      const gap = parseFloat(getComputedStyle(gallery).columnGap) || 0;
+      const ar = lis.map((li) => parseFloat(li.style.getPropertyValue('--ar')) || 1);
+      const total = ar.reduce((s, x) => s + x, 0);
+      const k = Math.min(lis.length, Math.max(1, Math.round((total * target) / W)));
+      const rows = balance(ar, k);
+
+      let idx = 0;
+      rows.forEach((count, r) => {
+        const rowAr = ar.slice(idx, idx + count);
+        const rowH = (W - gap * (count - 1)) / rowAr.reduce((s, x) => s + x, 0);
+        // Sedikit di bawah lebar pas, lalu flex-grow mengisi sisanya: rata kanan tanpa risiko turun baris
+        for (let t = 0; t < count; t++) lis[idx + t].style.flexBasis = `${Math.max(0, rowAr[t] * rowH - 2)}px`;
+        idx += count;
+        if (r < rows.length - 1) {
+          const br = document.createElement('li');
+          br.className = 'row-break';
+          br.setAttribute('aria-hidden', 'true');
+          lis[idx - 1].after(br);
+        }
+      });
+      gallery.classList.add('is-balanced');
+    }
+
+    if (gallery) {
+      layoutGallery();
+      let lastW = gallery.clientWidth;
+      new ResizeObserver(() => {
+        if (gallery.clientWidth === lastW) return;
+        lastW = gallery.clientWidth;
+        layoutGallery();
+      }).observe(gallery);
+    }
+
+    // ── Film strip vertikal (desktop) ───────────────────────────
+    // Dua kolom bergerak pelan berlawanan arah. Saat kursor di atas strip, gerak otomatis
+    // berhenti dan roda mouse / trackpad menggulir kedua kolom (tetap berlawanan arah).
+    const vstrip = document.querySelector<HTMLElement>('.vstrip');
+    if (vstrip) {
+      const SPEED = 22; // px per detik
+      const GAP = 16;
+      const cols = [...vstrip.querySelectorAll<HTMLElement>('.vstrip-track')].map((track, c) => ({
+        track,
+        dir: c === 0 ? 1 : -1, // kolom kiri naik, kolom kanan turun
+        pos: 0,
+      }));
+      let hovering = false;
+      let pending = 0; // sisa scroll roda mouse yang belum diterapkan (dihaluskan)
+      let last = performance.now();
+      const half = (t: HTMLElement) => (t.scrollHeight + GAP) / 2;
+
+      const place = () => {
+        for (const col of cols) {
+          const h = half(col.track);
+          if (h > 0) col.pos = ((col.pos % h) + h) % h;
+          col.track.style.transform = `translate3d(0, ${-col.pos}px, 0)`;
+        }
+      };
+
+      vstrip.addEventListener('pointerenter', () => (hovering = true));
+      vstrip.addEventListener('pointerleave', () => (hovering = false));
+      vstrip.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        pending += e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+      }, { passive: false });
+
+      const tick = (now: number) => {
+        const dt = Math.min(now - last, 64) / 1000;
+        last = now;
+        if (vstrip.offsetParent !== null) {
+          let step = 0;
+          if (Math.abs(pending) > 0.3) {
+            step = pending * 0.18;
+            pending -= step;
+          } else pending = 0;
+          const drift = hovering || reduceMotion ? 0 : SPEED * dt;
+          for (const col of cols) col.pos += col.dir * (drift + step);
+          place();
+        }
+        requestAnimationFrame(tick);
+      };
+      // Kolom kanan mulai dari tengah supaya kedua kolom tidak sejajar
+      requestAnimationFrame(() => {
+        cols[1] && (cols[1].pos = half(cols[1].track) / 2);
+        place();
+        requestAnimationFrame(tick);
+      });
+    }
+
+    // ── Film strip horizontal (HP/tablet) ───────────────────────
+    // Bergerak pelan sendiri, bisa digeser jari ke kiri/kanan. Saat disentuh berhenti,
+    // lalu lanjut ~2,5 detik setelah dilepas. Isinya dua salinan, jadi ujungnya tersambung.
+    const hstrip = document.querySelector<HTMLElement>('.hstrip');
+    const htrack = hstrip?.querySelector<HTMLElement>('.hstrip-track');
+    if (hstrip && htrack) {
+      const SPEED = 28; // px per detik
+      let pos = 0;
+      let touching = false;
+      let lastUser = 0;
+      let selfScroll = false;
+      let last = performance.now();
+      const half = () => (htrack.scrollWidth + 12) / 2; // lebar satu salinan + jarak
+
+      const wrap = () => {
+        const h = half();
+        if (h <= 0) return;
+        if (pos >= h) pos -= h;
+        else if (pos < 1) pos += h;
+      };
+      const apply = () => {
+        // Tandai hanya kalau posisi benar-benar berubah (kalau tidak, browser tidak mengirim event scroll)
+        if (Math.abs(hstrip.scrollLeft - pos) < 0.5) return;
+        selfScroll = true;
+        hstrip.scrollLeft = pos;
+      };
+
+      hstrip.addEventListener('touchstart', () => { touching = true; lastUser = performance.now(); }, { passive: true });
+      hstrip.addEventListener('touchend', () => { touching = false; lastUser = performance.now(); }, { passive: true });
+      hstrip.addEventListener('touchcancel', () => { touching = false; lastUser = performance.now(); }, { passive: true });
+      hstrip.addEventListener('scroll', () => {
+        if (selfScroll) { selfScroll = false; return; }
+        // Digeser pengguna (termasuk sisa luncuran setelah jari dilepas)
+        pos = hstrip.scrollLeft;
+        lastUser = performance.now();
+      }, { passive: true });
+      hstrip.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') touching = true; });
+      hstrip.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { touching = false; lastUser = performance.now(); } });
+
+      const tick = (now: number) => {
+        const dt = Math.min(now - last, 64) / 1000;
+        last = now;
+        const visible = hstrip.offsetParent !== null;
+        const idle = !touching && now - lastUser > 2500;
+        if (visible && idle) {
+          if (!reduceMotion) pos += SPEED * dt;
+          wrap();
+          apply();
+        }
+        requestAnimationFrame(tick);
+      };
+      // Mulai dari tengah salinan pertama, jadi bisa langsung digeser ke kiri maupun kanan
+      requestAnimationFrame(() => {
+        pos = half() / 2;
+        apply();
+        requestAnimationFrame(tick);
+      });
+    }
+
+    // Buka langsung kalau URL punya #id foto (bisa dibagikan)
+    const fromHash = items.findIndex((p) => `#${p.id}` === location.hash);
+    if (fromHash >= 0) open(fromHash);
+  </script>
+</Base>
