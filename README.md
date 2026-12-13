@@ -10,11 +10,14 @@ Setiap foto yang diupload disimpan dalam 3 versi:
 
 | Versi | Ukuran | Dipakai untuk |
 |---|---|---|
-| `originals/` | file asli, byte-per-byte sama | tombol **Original ↗** |
+| `private/` | file asli, byte-per-byte sama (hanya kalau membawa data lokasi) | tombol **Unduh asli** di admin |
+| `originals/` | file asli; kalau ada GPS, salinan tanpa data lokasi | tombol **Original ↗** |
 | `full/` | sisi terpanjang 2560px, WebP q92 | lightbox |
 | `grid/` | sisi terpanjang 1200px, WebP q90 | galeri |
 
 Color profile (ICC) dipertahankan, jadi warna foto Display P3 dari iPhone atau kamera tetap akurat. Orientasi EXIF dikoreksi otomatis. Info kamera (body, lensa, aperture, shutter, ISO) dan tanggal pemotretan dibaca dari EXIF.
+
+**Privasi lokasi.** Foto yang membawa data GPS disimpan dua kali: file asli yang persis di `private/` (tidak bisa diakses publik, hanya diunduh lewat admin) dan salinan di `originals/` yang bagian GPS-nya dikosongkan. Data gambarnya tidak di-encode ulang, jadi kualitasnya sama persis. Versi WebP (`full/`, `grid/`) memang tidak membawa EXIF sama sekali. Titik di peta hero dibulatkan sekitar 10 km.
 
 > Foto HEIC belum didukung. Di iPhone: Settings → Camera → Formats → **Most Compatible**, atau ekspor sebagai JPEG.
 

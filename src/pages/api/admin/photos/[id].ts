@@ -50,7 +50,8 @@ export const DELETE: APIRoute = async ({ params }) => {
   const photo = getPhoto(params.id!);
   if (!photo) return Response.json({ error: 'Foto tidak ditemukan' }, { status: 404 });
 
-  await Promise.allSettled([photo.original_key, photo.grid_key, photo.full_key].map((k) => storage.remove(k)));
+  const keys = new Set([photo.original_key, photo.public_original_key, photo.grid_key, photo.full_key].filter((k): k is string => !!k));
+  await Promise.allSettled([...keys].map((k) => storage.remove(k)));
   deletePhotoRow(photo.id);
   return Response.json({ ok: true });
 };

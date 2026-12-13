@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import {
   DATA_DIR,
   R2_ACCOUNT_ID,
@@ -20,10 +22,15 @@ export interface Storage {
   kind: 'r2' | 'local';
   put(key: string, body: Buffer, opts: PutOptions): Promise<void>;
   remove(key: string): Promise<void>;
+  /** Baca file langsung dari penyimpanan (untuk file privat). Null kalau tidak ada. */
+  get(key: string): Promise<{ body: ReadableStream; size?: number } | null>;
   url(key: string): string;
 }
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
+
+/** Awalan kunci untuk file yang tidak boleh diakses publik (file asli yang membawa data lokasi). */
+export const PRIVATE_PREFIX = 'private/';
 
 export const MEDIA_DIR = path.resolve(DATA_DIR, 'media');
 
@@ -53,6 +60,15 @@ function createR2(): Storage {
     async remove(key) {
       await client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }));
     },
+    async get(key) {
+      try {
+        const res = await client.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+        if (!res.Body) return null;
+        return { body: res.Body.transformToWebStream(), size: res.ContentLength };
+      } catch {
+        return null;
+      }
+    },
     url: (key) => `${base}/${key}`,
   };
 }
@@ -67,6 +83,17 @@ function createLocal(): Storage {
     },
     async remove(key) {
       await fs.rm(path.join(MEDIA_DIR, key), { force: true });
+    },
+    async get(key) {
+      const file = path.resolve(MEDIA_DIR, key);
+      if (!file.startsWith(MEDIA_DIR + path.sep)) return null;
+      try {
+        const stat = await fs.stat(file);
+        if (!stat.isFile()) return null;
+        return { body: Readable.toWeb(createReadStream(file)) as ReadableStream, size: stat.size };
+      } catch {
+        return null;
+      }
     },
     url: (key) => `/media/${key}`,
   };

@@ -204,6 +204,13 @@ const fmtDate = (iso: string) =>
                   <span class="text-[11px] tracking-wider text-sage/55">
                     Diupload {fmtDate(p.created_at)} · {fmtSize(p.size_bytes)}
                   </span>
+                  <a
+                    href={`/api/admin/photos/${p.id}/original`}
+                    class="ml-auto mr-4 text-[11px] tracking-wider text-slate uppercase transition-colors hover:text-cream"
+                    title={p.public_original_key === p.original_key ? 'File asli' : 'File asli, termasuk data lokasi (tidak tampil di website)'}
+                  >
+                    Unduh asli
+                  </a>
                   <button
                     type="button"
                     data-delete={p.id}

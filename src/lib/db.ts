@@ -5,7 +5,10 @@ import { DATA_DIR } from 'astro:env/server';
 
 export interface Photo {
   id: string;
+  /** File asli persis seperti diupload. Kalau ada data lokasi, disimpan di folder private/. */
   original_key: string;
+  /** Versi file asli untuk tombol "Original" di website (tanpa data lokasi). Null = tidak ditampilkan. */
+  public_original_key: string | null;
   grid_key: string;
   full_key: string;
   original_name: string;
@@ -79,6 +82,11 @@ function migrate(db: DatabaseSync): void {
   if (!cols.includes('manual_taken_at')) db.exec('ALTER TABLE photos ADD COLUMN manual_taken_at TEXT');
   if (!cols.includes('lat')) db.exec('ALTER TABLE photos ADD COLUMN lat REAL');
   if (!cols.includes('lng')) db.exec('ALTER TABLE photos ADD COLUMN lng REAL');
+  if (!cols.includes('public_original_key')) {
+    db.exec('ALTER TABLE photos ADD COLUMN public_original_key TEXT');
+    // Foto lama: sudah dicek (13 Des 2026) tidak ada yang membawa GPS, jadi file aslinya aman ditampilkan
+    db.exec('UPDATE photos SET public_original_key = original_key');
+  }
 
   // Daftar device yang diisi sendiri dari admin
   db.exec(`
@@ -102,11 +110,11 @@ export function getPhoto(id: string): Photo | undefined {
 
 export function insertPhoto(p: Photo): void {
   db.prepare(
-    `INSERT INTO photos (id, original_key, grid_key, full_key, original_name, mime, size_bytes,
+    `INSERT INTO photos (id, original_key, public_original_key, grid_key, full_key, original_name, mime, size_bytes,
        width, height, color, caption, taken_at, camera, lens, settings, location, manual_taken_at, lat, lng, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    p.id, p.original_key, p.grid_key, p.full_key, p.original_name, p.mime, p.size_bytes,
+    p.id, p.original_key, p.public_original_key, p.grid_key, p.full_key, p.original_name, p.mime, p.size_bytes,
     p.width, p.height, p.color, p.caption, p.taken_at, p.camera, p.lens, p.settings, p.location, p.manual_taken_at, p.lat, p.lng, p.created_at,
   );
 }

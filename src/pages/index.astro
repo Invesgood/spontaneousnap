@@ -13,7 +13,8 @@ const items = photos.map((p, i) => ({
   n: photos.length - i,
   grid: storage.url(p.grid_key),
   full: storage.url(p.full_key),
-  original: storage.url(p.original_key),
+  // Versi tanpa data lokasi; null kalau tidak ada yang aman ditampilkan
+  original: p.public_original_key ? storage.url(p.public_original_key) : null,
   w: p.width,
   h: p.height,
   color: p.color,
@@ -334,7 +335,7 @@ const json = JSON.stringify(items).replace(/</g, '\\u003c');
 
   <script>
     interface Item {
-      id: string; n: number; grid: string; full: string; original: string;
+      id: string; n: number; grid: string; full: string; original: string | null;
       w: number; h: number; color: string; caption: string; date: string;
       camera: string | null; location: string | null; lens: string | null; settings: string | null;
       size: number; name: string;
@@ -447,7 +448,9 @@ const json = JSON.stringify(items).replace(/</g, '\\u003c');
         `${p.w} × ${p.h} · ${mb} MB ${ext}`,
       ].filter(Boolean).join('\n');
 
-      el<HTMLAnchorElement>('original').href = p.original;
+      const orig = el<HTMLAnchorElement>('original');
+      orig.hidden = !p.original;
+      if (p.original) orig.href = p.original;
       history.replaceState(null, '', `#${p.id}`);
 
       // Siapkan foto sebelah kiri & kanan lebih awal

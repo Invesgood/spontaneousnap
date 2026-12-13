@@ -3,7 +3,8 @@ import path from 'node:path';
 import type { APIRoute } from 'astro';
 import { MAX_UPLOAD_MB } from 'astro:env/server';
 import { processImage } from '../../../lib/images';
-import { storage } from '../../../lib/storage';
+import { publicOriginal } from '../../../lib/privacy';
+import { PRIVATE_PREFIX, storage } from '../../../lib/storage';
 import { insertPhoto, type Photo } from '../../../lib/db';
 
 const MIME: Record<string, string> = {
@@ -45,9 +46,14 @@ export const POST: APIRoute = async ({ request }) => {
   const ext = (path.extname(file.name).slice(1).toLowerCase() || processed.format).replace(/[^a-z0-9]/g, '');
   const mime = MIME[processed.format] ?? (file.type || 'application/octet-stream');
 
+  // File asli yang membawa data lokasi disimpan privat; website memakai salinan tanpa lokasi
+  const pub = await publicOriginal(original, processed.format);
+  const publicKey = `originals/${id}.${ext}`;
+
   const photo: Photo = {
     id,
-    original_key: `originals/${id}.${ext}`,
+    original_key: pub.kind === 'same' ? publicKey : `${PRIVATE_PREFIX}${id}.${ext}`,
+    public_original_key: pub.kind === 'none' ? null : publicKey,
     grid_key: `grid/${id}.webp`,
     full_key: `full/${id}.webp`,
     original_name: file.name,
@@ -71,11 +77,12 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     // File asli disimpan byte-per-byte, persis seperti yang diupload.
     await storage.put(photo.original_key, original, { contentType: mime, downloadName: file.name });
+    if (pub.kind === 'scrubbed') await storage.put(publicKey, pub.body, { contentType: mime, downloadName: file.name });
     await storage.put(photo.grid_key, processed.grid, { contentType: 'image/webp' });
     await storage.put(photo.full_key, processed.full, { contentType: 'image/webp' });
   } catch (err) {
     console.error('Gagal menyimpan file', err);
-    await Promise.allSettled([photo.original_key, photo.grid_key, photo.full_key].map((k) => storage.remove(k)));
+    await Promise.allSettled([photo.original_key, publicKey, photo.grid_key, photo.full_key].map((k) => storage.remove(k)));
     return Response.json({ error: 'Gagal menyimpan file ke penyimpanan' }, { status: 502 });
   }
 

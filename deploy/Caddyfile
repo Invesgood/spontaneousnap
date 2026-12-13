@@ -6,6 +6,12 @@ snaps.domainmu.com {
 		max_size 100MB
 	}
 
+	# File asli yang masih membawa data lokasi (GPS) tidak boleh diakses publik.
+	# Admin mengunduhnya lewat aplikasi (/api/admin/photos/<id>/original).
+	handle /media/private/* {
+		respond 404
+	}
+
 	# Mode disk lokal: foto disajikan langsung oleh Caddy (lebih ringan dari Node).
 	# Kalau pakai R2, blok ini tidak terpakai dan boleh dihapus.
 	handle_path /media/* {
